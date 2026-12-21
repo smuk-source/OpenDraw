@@ -2,6 +2,8 @@
 
 OpenDraw is a chemical structure editor for analytical chemists. It runs in a web browser. It is one HTML file with no build step and no server.
 
+![OpenDraw demo](OpenDraw_demo.gif)
+
 ## Run it
 
 * Open `index.html` in a modern browser (Chrome, Edge, Firefox or Safari).
@@ -47,6 +49,7 @@ A feature marked **beta** is still being tried out.
 |-|-|
 |`index.html`|The complete application|
 |`README.md`|This file|
+|`OpenDraw_demo.gif`|Demo animation shown at the top of this file|
 |`THIRD-PARTY-NOTICES.txt`|SIL Open Font Licence 1.1 for the embedded Inter font|
 
 ## Licence
