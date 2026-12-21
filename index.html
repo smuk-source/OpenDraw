@@ -66,6 +66,9 @@ body.modern #pfoot{background:#fff;border-top:1px solid #f1f2f4;font:12px Inter,
 .scopebox{border:1px solid #d8dbe0;background:#fafbfc;border-radius:8px;margin:8px 0 2px;padding:8px 10px;font-size:11px;line-height:1.55;color:#555}
 .scopebox b{color:#333}
 .scopebox p{margin:0 0 6px}.scopebox p:last-child{margin:0}
+.frt{width:100%;border-collapse:collapse;margin:6px 0 2px;font-size:11.5px}
+.frt td{padding:3px 4px;border-top:1px solid var(--line)}
+.frt tr:first-child td{border-top:none}
 .unv{display:inline-block;margin-left:5px;padding:0 5px;border:1px solid #c9a227;border-radius:9px;background:#fff8e1;color:#8a6d00;font-size:9.5px;font-weight:600;letter-spacing:.02em;vertical-align:1px}
 .dsp{display:inline-block;margin-left:5px;padding:0 5px;border:1px solid #c0708a;border-radius:9px;background:#fdf0f4;color:#8c3453;font-size:9.5px;font-weight:600;letter-spacing:.02em;vertical-align:1px}
 .cbtn{border:1px solid var(--bd2);background:linear-gradient(#fff,#e6e6e6);border-radius:3px;padding:2px 8px;font:12px "Segoe UI",Arial,sans-serif;cursor:default;margin-top:3px}
@@ -329,7 +332,6 @@ body.modern .pt button{border-radius:6px;border-color:var(--ln)}
 <div id="toast" role="status" aria-live="polite"></div><div id="ctx"></div><div id="cmdk"><div class="box"><input id="cmdi" placeholder="Type a command, tool, example name or SMILES…" autocomplete="off" spellcheck="false"><div id="cmdl"></div></div></div>
 <div id="ov"><div id="dlg"><h3 id="dtitle"></h3><div id="dbody"></div><div id="dbtn"></div></div></div>
 
-<script>window.OPENDRAW_STANDALONE=true;</script>
 <script>
 "use strict";
 /* ========================= Data ========================= */
@@ -3057,6 +3059,62 @@ function updateProps(){
     else b.innerHTML=c13HTML();
   }catch(e){ b.innerHTML='<div class="warn">Could not analyse this structure: '+esc(e.message)+'</div>'; console.error(e); }
 }
+/* ---- mass of a selected part -------------------------------------------
+   targetAtoms() deliberately grows a selection out to the whole connected
+   structure, which is right for "click an atom, see the molecule" but makes it
+   impossible to break a structure and read the piece. This reads the raw
+   selection instead, and reports the piece together with the ions it would
+   actually appear as. The atoms keep the implicit hydrogens they have in the
+   whole molecule, so a cut bond leaves an open valence rather than being
+   quietly capped. */
+function selectionFragment(){
+  if(!sel.size) return null;
+  reindex();
+  const ids=new Set();
+  for(const k of sel){
+    if(k[0]==='a') ids.add(+k.slice(1));
+    else if(k[0]==='b'){ const b=doc.bonds.find(x=>x.id===+k.slice(1)); if(b){ ids.add(b.a); ids.add(b.b); } }
+  }
+  if(!ids.size) return null;
+  const whole=targetAtoms();
+  if(ids.size>=whole.size) return null;             // a complete structure: nothing was broken
+  const cuts=doc.bonds.filter(b=>ids.has(b.a)!==ids.has(b.b));
+  if(!cuts.length) return null;                     // a separate whole component
+  const counts={}; let q=0, bad=false;
+  for(const id of ids){ const a=amap.get(id); if(!a) continue;
+    if(a.label&&!parseFormula(a.label)) bad=true;
+    const c=atomCounts(a); for(const k in c) counts[k]=(counts[k]||0)+c[k];
+    q+=a.charge||0; }
+  const mono=monoOf(counts);
+  let mw=0; for(const k in counts) mw+=counts[k]*(EL[k]?EL[k][0]:0);
+  const H=EL.H[1];
+  return {ids:[...ids], cuts:cuts.length, counts, mono, mw, charge:q, bad,
+    openValence:cuts.reduce((n,b)=>n+(b.order||1),0),
+    ions:[
+      ['[F]⁺  keeps the bonding electrons', counts, mono-E_MASS],
+      ['[F+H]⁺•  one H transferred, radical cation', cAdd(counts,'H',1), mono+H-E_MASS],
+      ['[F+2H]⁺  capped, then protonated', cAdd(counts,'H',2), mono+2*H-E_MASS],
+      ['[F−H]⁻  capped, then deprotonated', counts, mono+E_MASS],
+    ]};
+}
+function fragCard(){
+  const F=selectionFragment(); if(!F) return '';
+  const kv=(k,v)=>`<div class="kv"><span>${k}</span><b>${v}</b></div>`;
+  const rows=F.ions.map(([lab,c,m])=>{ const p=lab.split('  ');
+    return `<tr><td>${esc(p[0])}<div class="dim" style="font-size:10px">${esc(p[1]||'')}</div></td>`
+      +`<td class="dim" style="text-align:right;white-space:nowrap">${fmlHTML(c,0)}</td>`
+      +`<td style="text-align:right"><b>${m.toFixed(4)}</b></td></tr>`; }).join('');
+  const txt='Selected part '+fmlText(F.counts)+'  exact mass '+F.mono.toFixed(4)+' (open valence)\n'+
+    F.ions.map(([lab,c,m])=>'  '+lab.replace(/\s+/g,' ')+'  '+fmlText(c)+'  '+m.toFixed(4)).join('\n');
+  return cardC('Selected part','calc',
+    kv('Atoms selected',F.ids.length+' <span class="dim">of '+targetAtoms().size+' in this structure</span>')
+    +kv('Bonds cut',F.cuts)
+    +kv('Formula as drawn',fmlHTML(F.counts,F.charge)+' <span class="dim">'+(F.openValence===1?'1 open valence':F.openValence+' open valences')+'</span>')
+    +kv('Exact mass as drawn',F.mono.toFixed(4))
+    +`<table class="frt">${rows}</table>`
+    +'<p class="note">The selected atoms keep the hydrogens they have in the whole molecule, so a cut bond is left open rather than capped. Which ion you see depends on where the charge stays and whether a hydrogen moves with it, so all four are given. These are exact arithmetic on the atoms you picked, not a prediction that the bond breaks there.</p>',
+    copyBtn(txt));
+}
 function propsHTML(){
   const r=calc();
   if(!r.n) return '<div class="empty-p">Nothing selected.</div>';
@@ -3071,7 +3129,7 @@ function propsHTML(){
   const q=r.q?(Math.abs(r.q)>1?Math.abs(r.q):'')+(r.q>0?'+':'−'):'';
   const kv=(k,v)=>`<div class="kv"><span>${k}</span><b>${v}</b></div>`;
   const idTxt=allPropsText(targetAtoms(),'id');
-  return structHeader()+copyAllBar(targetAtoms())+cardC('Identity','calc',kv('Formula',fmlHTML(c,q))+kv('Molecular weight',r.mw.toFixed(3)+' g/mol')+kv('Exact mass',r.mono.toFixed(4))+kv('m/z [M+H]⁺',(r.mono+1.007276).toFixed(4))+kv('m/z [M+NH₄]⁺',(r.mono+18.033823).toFixed(4))+kv('DBE (rings + π)',Number.isInteger(dbe)&&dbe>=0?dbe:`<span class="warn">${dbe.toFixed(1)} – check structure</span>`),copyBtn(idTxt))
+  return structHeader()+copyAllBar(targetAtoms())+fragCard()+cardC('Identity','calc',kv('Formula',fmlHTML(c,q))+kv('Molecular weight',r.mw.toFixed(3)+' g/mol')+kv('Exact mass',r.mono.toFixed(4))+kv('m/z [M+H]⁺',(r.mono+1.007276).toFixed(4))+kv('m/z [M+NH₄]⁺',(r.mono+18.033823).toFixed(4))+kv('DBE (rings + π)',Number.isInteger(dbe)&&dbe>=0?dbe:`<span class="warn">${dbe.toFixed(1)} – check structure</span>`),copyBtn(idTxt))
    + cardC('Elemental analysis','calc',`<div class="chips">${ea}</div>`,copyBtn('Elemental analysis\n'+order.map(k=>k+'\t'+(c[k]*EL[k][0]/r.mw*100).toFixed(2)+' %').join('\n')))
    + cardC('SMILES','calc',`<div class="mono">${esc(smi)}</div>`,`<button class="mini" data-act="copy" data-txt="${esc(smi)}">Copy</button>`)
    + cardC('Descriptors','calc',kv('H-bond donors',hbd)+kv('H-bond acceptors (N+O)',hba)+kv('Rotatable bonds',rot)+kv('Rings',G.rings.length)+kv('Aromatic atoms',G.arom.size)+kv('Heavy atoms',G.atoms.length),copyBtn(['Descriptors','H-bond donors\t'+hbd,'H-bond acceptors (N+O)\t'+hba,'Rotatable bonds\t'+rot,'Rings\t'+G.rings.length,'Aromatic atoms\t'+G.arom.size,'Heavy atoms\t'+G.atoms.length].join('\n')))
@@ -3869,10 +3927,10 @@ const EXPORTS=[
   {k:'pdf',n:'PDF',ext:'pdf',d:'Single page with the drawing and any ticked data (high-resolution image).',bin:makePDF,direct:1},
   {k:'json',n:'OpenDraw document',ext:'json',d:'Keeps everything, for opening again in OpenDraw.',txt:()=>JSON.stringify(doc),direct:1}
 ];
-async function getDownloads(){ if(window.OPENDRAW_STANDALONE) return null; try{ if(typeof window.claude!=='undefined'&&window.claude.use) return await window.claude.use('downloads'); }catch(e){} return null; }
+async function getDownloads(){ try{ if(typeof window.claude!=='undefined'&&window.claude.use) return await window.claude.use('downloads'); }catch(e){} return null; }
 async function saveData(filename,data){
   const dl=await getDownloads();
-  if(!dl){ try{ const blob=data instanceof Blob?data:new Blob([data],{type:'application/octet-stream'}); const u=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=u; a.download=filename; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(u),4000); toast('Saved '+filename); return true; }catch(e){ return false; } }
+  if(!dl) return false;
   try{ await dl.save({filename,data}); toast('Saved '+filename); }
   catch(e){ const c=e&&e.code;
     if(c==='declined') toast('Download cancelled.');
@@ -6780,7 +6838,7 @@ MENUS.Edit.splice(MENUS.Edit.findIndex(x=>x[0]==='Select All')+1,0,'-',
   ['Contract to Label…','Ctrl+E',contractSel],
   ['Expand All Labels','',expandAllLabels]);
 MENUS.Edit.push('-',['Copy session for an AI agent','Ctrl+Shift+C',()=>copyForAgent()]);
-MENUS.Help.push(['Suggestions (beta)…','',()=>suggestionsDlg()]);
+MENUS.Help.push(['Suggestions (beta)…','',()=>suggestionsDlg()],['Usage statistics…','',()=>statsDlg()]);
 /* ========================= Init ========================= */
 buildMenus(); buildTools(); buildBars(); fitPalette(); buildModern(); applyLabels(); initLike();
 $('ttl').ondblclick=renameDoc; initCmd(); initPanel(); initDrop(); initMini(); initList(); initPlotZoom(); initHotkeys(); statsInit();
